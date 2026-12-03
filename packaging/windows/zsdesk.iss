@@ -19,13 +19,17 @@
 #define ProductDirectory "ZSDeskTheme"
 #define ProductMutex "Local\ZSDesk.Theme.Application"
 #define ProductModelId "ZSDesk.Theme"
+#define AppMutexName "Local\ZSDesk.Theme.Application"
 #else
 #define ProductAppId "{{470DF6E5-CCB7-4A3F-9ED0-F68009D5A91A}"
 #define ProductName "ZSDesk"
 #define ProductDirectory "ZSDesk"
 #define ProductMutex "Local\ZSDesk.Native.Application"
 #define ProductModelId "ZSDesk.Native"
+#define AppMutexName "Local\ZSDesk.Native.Application"
 #endif
+; 供 close-running-instance.iss 使用：互斥体用来判断程序是否还开着。
+#define AppExeName "ZSDesk.exe"
 #if !FileExists(SourceDir + "\ZSDesk.exe") || !FileExists(SourceDir + "\manifest.json")
 #error The executable or verified package manifest is missing
 #endif
@@ -33,7 +37,6 @@
 [Setup]
 AppId={#ProductAppId}
 AppName={#ProductName}
-AppMutex={#ProductMutex}
 AppVersion={#MyAppVersion}
 AppVerName=ZSDesk {#MyAppVersion} {#EditionName}
 AppPublisher=ZSDesk contributors
@@ -74,7 +77,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 ; Ticked by default: the landing page's shortcut switch starts on, which is what
 ; most people expect after installing.
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -102,6 +105,12 @@ chinesesimp.InvalidFolder=请输入完整的安装路径。
 english.InvalidFolder=Enter a full installation path.
 chinesesimp.RestoreFailed=当前安装的系统集成还原失败，卸载已停止；请在 ZSDesk 中恢复系统集成后重试。
 english.RestoreFailed=System integration could not be restored. Uninstall stopped; restore integration in ZSDesk and try again.
+chinesesimp.AppRunning=ZSDesk 正在运行，安装程序需要先关闭它才能替换文件。%n%n现在关闭 ZSDesk 并继续吗？已打开的文件夹会被记住。
+english.AppRunning=ZSDesk is running, and Setup has to close it before replacing its files.%n%nClose ZSDesk now and continue?
+chinesesimp.AppCancelled=已取消：请先退出 ZSDesk，再重新运行安装程序。
+english.AppCancelled=Cancelled. Quit ZSDesk and run Setup again.
+chinesesimp.AppCloseFailed=无法关闭正在运行的 ZSDesk。请在任务管理器中结束它，然后重新运行安装程序。
+english.AppCloseFailed=The running ZSDesk could not be closed. End it in Task Manager, then run Setup again.
 
 [Code]
 var
@@ -162,7 +171,10 @@ begin
   Shortcut := TNewCheckBox.Create(Landing);
   Shortcut.Parent := Landing.Surface;
   Shortcut.Caption := ExpandConstant('{cm:CreateDesktopIcon}');
-  Shortcut.Checked := WizardIsTaskSelected('desktopicon');
+  { 起始状态看复选框自己，不看任务列表：InitializeWizard 这一刻任务还没按
+    默认值填好，WizardIsTaskSelected 会答 false，于是框是空的、用户以为
+    「安装程序没打算建快捷方式」。真正生效的是 NextButtonClick 里的同步。 }
+  Shortcut.Checked := True;
   Shortcut.SetBounds(ScaleX(14), ScaleY(208), Landing.SurfaceWidth-ScaleX(28), ScaleY(24));
   Settings := TNewStaticText.Create(Landing);
   Settings.Parent := Landing.Surface;
@@ -216,3 +228,6 @@ begin
     if ExitCode <> 0 then RaiseException(CustomMessage('RestoreFailed'));
   end;
 end;
+
+// 程序还开着的时候问一句再关掉（无托盘图标，用户没有别的地方能退出它）。
+#include "close-running-instance.iss"
