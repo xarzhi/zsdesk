@@ -706,9 +706,14 @@ impl ExplorerBrowserHost {
         let _ = unsafe { SetWindowSubclass(host, Some(hide_while_drawn), HOST_GUARD_ID, state) };
     }
 
-    /// Display names of the selected items, in view order.
+    /// File names of the selected items, in view order.
+    ///
+    /// The editing name, not the display name: a list that hides known
+    /// extensions calls `Cargo.toml` just "Cargo", and a folder can hold both
+    /// `Cargo.toml` and `Cargo.lock`. Matching rows by that name then highlights
+    /// both, or the wrong one. The editing name is the name on disk.
     pub fn selected_names(&self) -> Vec<String> {
-        use windows::Win32::UI::Shell::{IShellItemArray, SIGDN_NORMALDISPLAY, SVGIO_SELECTION};
+        use windows::Win32::UI::Shell::{IShellItemArray, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEEDITING, SVGIO_SELECTION};
         let Ok(view) = (unsafe { self.current_view() }) else { return Vec::new() };
         let Ok(folder): windows::core::Result<IFolderView2> = view.cast() else { return Vec::new() };
         let Ok(items): windows::core::Result<IShellItemArray> = (unsafe { folder.Items(SVGIO_SELECTION) }) else { return Vec::new() };
@@ -716,7 +721,9 @@ impl ExplorerBrowserHost {
         let mut names = Vec::with_capacity(count as usize);
         for index in 0..count {
             let Ok(item) = (unsafe { items.GetItemAt(index) }) else { continue };
-            if let Ok(name) = unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) } {
+            let name = unsafe { item.GetDisplayName(SIGDN_PARENTRELATIVEEDITING) }
+                .or_else(|_| unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) });
+            if let Ok(name) = name {
                 names.push(unsafe { super::take(name) });
             }
         }

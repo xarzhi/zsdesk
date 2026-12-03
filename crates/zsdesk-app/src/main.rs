@@ -18,6 +18,7 @@ mod quick_search;
 mod startup;
 mod win_e_bridge;
 mod explorer_forwarder;
+mod shell_select;
 mod runtime;
 mod context_menu_process;
 

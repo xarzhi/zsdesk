@@ -15,4 +15,6 @@ pub mod ole;
 #[cfg(windows)]
 pub mod shell;
 #[cfg(windows)]
+pub mod shell_window;
+#[cfg(windows)]
 pub mod theme;

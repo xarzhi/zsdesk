@@ -617,8 +617,10 @@ impl FileView {
     }
 
     /// Names of the selected entries, in listing order.
+    /// Names of the selected rows as they are on disk (not the drawn labels,
+    /// which may hide a known extension): what a reload hands back to `adopt`.
     pub(super) fn names(&self) -> Vec<String> {
-        self.selection.iter().filter_map(|index| self.items.get(*index)).map(|entry| entry.name.clone()).collect()
+        self.selection.iter().filter_map(|index| self.items.get(*index)).map(|entry| entry.file_name()).collect()
     }
 
     /// Shell identities of the rows at `indices`: what a drag hands to OLE, and
@@ -649,16 +651,27 @@ impl FileView {
     }
 
     /// Replaces the selection from names reported by the Shell view.
-    pub(super) fn adopt(&mut self, names: &[String]) {
-        self.selection.clear();
-        if names.is_empty() { return; }
-        for (index, entry) in self.items.iter().enumerate() {
-            // A drive answers to its root ("D:\") and to its display name.
-            let root = entry.file_name();
-            if names.iter().any(|name| same_name(&entry.name, name) || root.eq_ignore_ascii_case(name)) {
-                self.selection.insert(index);
+    /// Takes a selection named by the Shell, saying whether every name stood
+    /// for exactly one row. A name the Shell shows with the extension hidden
+    /// ("Cargo") belongs to two rows here (Cargo.toml, Cargo.lock): replacing
+    /// the selection with a guess would highlight both, or the wrong one, so
+    /// an ambiguous list leaves the rows as they are.
+    pub(super) fn adopt(&mut self, names: &[String]) -> bool {
+        let mut picked = std::collections::BTreeSet::new();
+        for name in names {
+            let exact: Vec<usize> = self.items.iter().enumerate()
+                .filter(|(_, entry)| entry.file_name().eq_ignore_ascii_case(name)).map(|(index, _)| index).collect();
+            let candidates = if exact.is_empty() {
+                self.items.iter().enumerate()
+                    .filter(|(_, entry)| same_name(&entry.name, name)).map(|(index, _)| index).collect::<Vec<_>>()
+            } else { exact };
+            match candidates.as_slice() {
+                [only] => { picked.insert(*only); }
+                _ => return false,
             }
         }
+        self.selection = picked;
+        true
     }
 
     pub(super) fn set_hover(&mut self, hover: Option<usize>) -> bool {
@@ -1262,8 +1275,31 @@ mod tests {
         assert_eq!(view.selection.len(), 2, "a failed reveal leaves the selection alone");
     }
 
+    /// A list that hides the extension shows `Cargo.toml` as "Cargo". When the
+    /// Shell reports such a name, both Cargo.toml and Cargo.lock can answer to
+    /// it: the rows' own selection must survive instead of being replaced by a
+    /// guess (which used to highlight both).
     #[test]
-    fn sorting_keeps_folders_first_and_follows_natural_order() {        let mut items = vec![entry("b.txt", false, Some(2), None), entry("a", true, None, None), entry("a10.txt", false, Some(3), None), entry("a2.txt", false, Some(1), None)];
+    fn an_ambiguous_shell_name_leaves_the_row_selection_alone() {
+        let file = |name: &str, shown: &str| {
+            let mut item = entry(name, false, None, None);
+            item.name = shown.into();
+            item.path = Some(std::path::Path::new("C:\\work").join(name));
+            item
+        };
+        let mut view = FileView::default();
+        view.items = vec![file("Cargo.toml", "Cargo"), file("Cargo.lock", "Cargo")];
+        assert!(view.select_names(&["Cargo.toml".into()]));
+        assert_eq!(view.file_names(), ["Cargo.toml"].map(String::from));
+        assert!(!view.adopt(&["Cargo".into()]), "two rows answer to that name");
+        assert_eq!(view.file_names(), ["Cargo.toml"].map(String::from), "the highlight stays where it was");
+        assert!(view.adopt(&["Cargo.lock".into()]));
+        assert_eq!(view.file_names(), ["Cargo.lock"].map(String::from));
+    }
+
+    #[test]
+    fn sorting_keeps_folders_first_and_follows_natural_order() {
+        let mut items = vec![entry("b.txt", false, Some(2), None), entry("a", true, None, None), entry("a10.txt", false, Some(3), None), entry("a2.txt", false, Some(1), None)];
         sort_items(&mut items, SortKey::Name, true);
         let names: Vec<_> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["a", "a2.txt", "a10.txt", "b.txt"]);

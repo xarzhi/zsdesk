@@ -494,6 +494,9 @@ impl WindowState {
         if !self.custom_view { return; }
         let Some(browser) = &self.browser else { return };
         let names = browser.selected_names();
+        // An ambiguous name (the Shell hides a known extension, so "Cargo" can
+        // mean Cargo.toml or Cargo.lock) must not throw the rows' selection
+        // away: the rows are what the user sees.
         self.file_view.adopt(&names);
         self.file_view.reveal_focus(self.dpi);
         self.invalidate_rect(self.layout.browser);

@@ -182,6 +182,14 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
     let _ = unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(app_id.as_ptr())) };
     let opts = parse(args.iter().cloned())?;
     let config = std::path::absolute(opts.profile.as_ref().map(|p| p.join("explorer-session.json")).unwrap_or_else(storage::config_path))?;
+    // What a registered verb actually handed us: a reveal that lost its item and
+    // a plain folder open look identical once the shell has dropped it, and these
+    // arguments are the only place the difference could still show up.
+    let from_shell_open = args.iter().any(|arg| arg == "--shell-open");
+    if from_shell_open {
+        let text:Vec<String>=args.iter().map(|arg|arg.to_string_lossy().into_owned()).collect();
+        crate::explorer_forwarder::log(&config,serde_json::json!({"event":"launch","pid":std::process::id(),"args":text}));
+    }
     if !in_host&&managed(&opts){return crate::runtime::run(config,args);}
     let recycle = recycle_bin_takeover(&config);
     if opts.integration_enable{
@@ -227,6 +235,13 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
         };
         requested = Some(location);
     }
+    // "在文件夹中显示"（`SHOpenFolderAndSelectItems`：浏览器、Telegram 一类软件）
+    // 只把文件夹交给我们，文件随后由系统交给登记进窗口列表的那个窗口。所以这次
+    // 启动要在开窗的同时登记自己，拿到文件后再送给窗口（见 shell_select）。
+    let shell_select = match (from_shell_open, &requested, &selection) {
+        (true, Some(ShellLocation::Path(folder)), None) => crate::shell_select::arm(&config, folder),
+        _ => None,
+    };
     if opts.focus_search&&crate::instance::focus_search(&config,opts.search_settings)?{return Ok(());}
     // A session written by a newer build, or edited by hand, must not stop the
     // window from opening: fall back to the defaults instead of failing.
@@ -252,6 +267,9 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
     // another one, so nothing stays invisible behind the visible window.
     if !opts.new_window && !opts.silent
         && crate::instance::adopt_hidden(&config, requested.as_ref(), selection.as_deref())? {
+        // The window that took the folder may be the one the shell is about to
+        // name a file in: this process has to stay for that answer.
+        if let Some(pending) = shell_select { pending.finish(); }
         return Ok(());
     }
     let (instance, additional) = if opts.new_window {
@@ -262,7 +280,12 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
     } else {
         match crate::instance::enter(&config, requested.as_ref(), selection.as_deref())? {
             Some(guard) => (Some(guard), false),
-            None => return Ok(()),
+            None => {
+                // The folder is on its way to the running window; the file to
+                // select follows, so this process waits for it before ending.
+                if let Some(pending) = shell_select { pending.finish(); }
+                return Ok(());
+            }
         }
     };
     let _instance = instance;

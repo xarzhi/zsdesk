@@ -110,7 +110,7 @@ fn find_target(profile:&Path)->Option<HWND>{profile_windows(profile).into_iter()
 /// takeover was based on and which selection followed it. When a caller's
 /// "show this item" request lands in the wrong place, this is what shows what
 /// Windows actually reported. The file is discarded once it grows past 128 KiB.
-fn log(profile:&Path,value:serde_json::Value){
+pub(crate) fn log(profile:&Path,value:serde_json::Value){
     let path=profile.with_file_name("forwarding.log");
     if std::fs::metadata(&path).is_ok_and(|meta|meta.len()>128*1024){let _=std::fs::remove_file(&path);}
     let line=format!("{}\n",serde_json::to_string(&value).unwrap_or_default());
@@ -121,6 +121,12 @@ fn log(profile:&Path,value:serde_json::Value){
 fn send(window:HWND,tag:usize,packet:&[u8])->bool{
     let data=COPYDATASTRUCT{dwData:tag,cbData:packet.len()as u32,lpData:packet.as_ptr()as*mut _};let mut response=0;
     unsafe{SendMessageTimeoutW(window,WM_COPYDATA,WPARAM(0),LPARAM(&data as*const _ as isize),SMTO_ABORTIFHUNG,500,Some(&mut response))}.0!=0&&response==1
+}
+/// Hands a prepared "show this folder, select these items" packet to any window of
+/// `profile`, saying whether one took it. Used by the shell-window wait, which
+/// learns the item after the folder is already on its way.
+pub(crate) fn reveal_packet(profile:&Path,packet:&[u8])->bool{
+    profile_windows(profile).into_iter().any(|window|send(window,crate::reveal::COPYDATA_TAG,packet))
 }
 fn forward(profile:&Path,executable:&Path,snapshot:&Snapshot)->Result<()>{
     use zsdesk_core::model::explorer::ShellLocation;
@@ -348,6 +354,8 @@ impl Bridge{
                 // the regular forwarding below move its location into ZSDesk.
                 while let Ok(raw)=hook_events.try_recv(){
                     let window=HWND(raw as*mut _);
+                    {let mut owner=0u32;unsafe{GetWindowThreadProcessId(window,Some(&mut owner));}
+                     log(&profile,serde_json::json!({"event":"hook","window":format!("0x{:x}",raw),"pid":owner,"active":active,"baseline":baseline.contains(&raw)}));}
                     // The hook has already hidden the window when it is armed,
                     // so an invisible window here is still a takeover candidate.
                     if !active||baseline.contains(&raw)||concealed.contains(&raw)||!unsafe{IsWindow(Some(window))}.as_bool(){continue;}
