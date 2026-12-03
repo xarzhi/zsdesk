@@ -159,7 +159,7 @@ fn list_directory(path: &Path, include_hidden: bool) -> Option<Vec<FolderEntry>>
         let name = if is_dir { names.folder_name(&path, &file_name, attributes) } else { names.file_name(&file_name) };
         let modified = (metadata.last_write_time() / TICKS_PER_MS).checked_sub(EPOCH_DIFFERENCE_MS);
         let created = (metadata.creation_time() / TICKS_PER_MS).checked_sub(EPOCH_DIFFERENCE_MS);
-        let icon = names.icon(&file_name, is_dir);
+        let icon = names.icon(&path, &file_name, is_dir);
         let parsing_name = path.to_string_lossy().into_owned();
         entries.push(FolderEntry { name, parsing_name, path: Some(path), is_dir, hidden,
             size: (!is_dir).then(|| metadata.len()), modified, created, icon, drive: None });
@@ -192,7 +192,7 @@ pub unsafe fn entries_for_paths(paths: &[PathBuf], include_hidden: bool) -> Vec<
         let name = if is_dir { names.folder_name(path, &file_name, attributes) } else { names.file_name(&file_name) };
         let modified = (metadata.last_write_time() / TICKS_PER_MS).checked_sub(EPOCH_DIFFERENCE_MS);
         let created = (metadata.creation_time() / TICKS_PER_MS).checked_sub(EPOCH_DIFFERENCE_MS);
-        let icon = names.icon(&file_name, is_dir);
+        let icon = names.icon(path, &file_name, is_dir);
         entries.push(FolderEntry { name, parsing_name: path.to_string_lossy().into_owned(), path: Some(path.clone()),
             is_dir, hidden, size: (!is_dir).then(|| metadata.len()), modified, created, icon, drive: None });
     }
@@ -205,6 +205,7 @@ pub unsafe fn entries_for_paths(paths: &[PathBuf], include_hidden: bool) -> Vec<
 struct Names {
     hide_extensions: Option<bool>,
     icons: std::collections::HashMap<(String, bool), i32>,
+    path_icons: std::collections::HashMap<PathBuf, i32>,
     registered: std::collections::HashMap<String, bool>,
 }
 
@@ -238,11 +239,20 @@ impl Names {
         known
     }
 
-    fn icon(&mut self, name: &str, is_dir: bool) -> i32 {
-        let key = (Path::new(name).extension().map(|extension| extension.to_string_lossy().to_lowercase())
+    fn icon(&mut self, path: &Path, file_name: &str, is_dir: bool) -> i32 {
+        // A shortcut carries its own picture (the target's). The extension-only
+        // answer would be the generic page glyph, so these are read per file.
+        if !is_dir && icons::needs_path_icon(path) {
+            if let Some(index) = self.path_icons.get(path) { return *index; }
+            let index = icons::icon_index_for_entry(path, file_name, false)
+                .or_else(|| icons::icon_index_for_name(file_name, false)).unwrap_or(0);
+            self.path_icons.insert(path.to_path_buf(), index);
+            return index;
+        }
+        let key = (Path::new(file_name).extension().map(|extension| extension.to_string_lossy().to_lowercase())
             .unwrap_or_default(), is_dir);
         if let Some(index) = self.icons.get(&key) { return *index; }
-        let index = icons::icon_index_for_name(name, is_dir).unwrap_or(0);
+        let index = icons::icon_index_for_name(file_name, is_dir).unwrap_or(0);
         self.icons.insert(key, index);
         index
     }
@@ -330,11 +340,13 @@ fn describe(item: &IShellItem) -> FolderEntry {
     };
     let drive = path.as_ref().and_then(|path| Drive::of_root(path));
     // A drive root wears the volume icon (a hard disk, a USB stick, a disc),
-    // not the folder icon a plain directory would get.
+    // not the folder icon a plain directory would get; a shortcut wears its
+    // target's icon, which only the file itself can answer.
     let icon = match (&drive, path.as_ref()) {
         (Some(_), Some(path)) => icons::icon_index_for_path(path),
-        _ => None,
-    }.or_else(|| icons::icon_index_for_name(&name, is_dir)).unwrap_or(0);
+        (None, Some(path)) => icons::icon_index_for_entry(path, &name, is_dir),
+        _ => icons::icon_index_for_name(&name, is_dir),
+    }.unwrap_or(0);
     FolderEntry { name, parsing_name, path, is_dir, hidden, size, modified, created, icon, drive }
 }
 

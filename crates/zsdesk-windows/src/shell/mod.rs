@@ -13,6 +13,7 @@ pub mod notify;
 pub mod pidl;
 mod search;
 mod shell_item;
+mod shortcut;
 mod view_state;
 pub use search::search_location;
 

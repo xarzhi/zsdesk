@@ -80,6 +80,22 @@ pub fn icon_index_for_path(path: &std::path::Path) -> Option<i32> {
     (ok != 0).then_some(info.iIcon)
 }
 
+/// Icon index for one row: a shortcut wears its target's icon, which only the
+/// link itself can answer, so its row is resolved through the file.
+pub fn icon_index_for_entry(path: &std::path::Path, name: &str, directory: bool) -> Option<i32> {
+    if !directory && super::shortcut::is_shortcut(path) {
+        if let Some(index) = super::shortcut::icon_source(path).and_then(|source| icon_index_for_path(&source)) {
+            return Some(index);
+        }
+    }
+    icon_index_for_name(name, directory)
+}
+
+/// True when the row's icon can only be answered by looking at the file.
+pub fn needs_path_icon(path: &std::path::Path) -> bool {
+    super::shortcut::is_shortcut(path)
+}
+
 /// Extracts an icon of at least `pixels` size from the system image list. Caller owns the HICON.
 pub fn system_icon(index: i32, pixels: i32) -> Option<HICON> {
     let mut candidates = Vec::new();
@@ -369,7 +385,14 @@ fn bitmap_bytes(bitmap: HBITMAP) -> u64 {
 }
 
 fn load(request: &IconRequest) -> Option<(HBITMAP, BitmapAlpha)> {
-    let item = match &request.path {
+    // A shortcut has to be resolved first: the Shell hands back the link's own
+    // page glyph for a `.lnk`, while Explorer paints the target's icon.
+    let resolved = request.path.as_ref().map(|path| {
+        if super::shortcut::is_shortcut(path) {
+            super::shortcut::icon_source(path).unwrap_or_else(|| path.clone())
+        } else { path.clone() }
+    });
+    let item = match &resolved {
         Some(path) => super::pidl::item_from_parsing_name(&path.to_string_lossy()).ok()?,
         None => super::pidl::item_from_pidl(&request.pidl).ok()?,
     };
