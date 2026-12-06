@@ -11,6 +11,7 @@ zsdesk-core = { path = "../zsdesk-core" }
 zsdesk-platform = { path = "../zsdesk-platform" }
 zsdesk-ui = { path = "../zsdesk-ui" }
 zsdesk-windows = { path = "../zsdesk-windows" }
+zsdesk-dialog = { path = "../zsdesk-dialog" }
 anyhow.workspace = true
 dirs.workspace = true
 serde_json.workspace = true
@@ -63,6 +64,7 @@ windows = { version = "0.62.2", features = [
   "Win32_System_Com_StructuredStorage",
   "Win32_Globalization",
   "Win32_UI_Controls",
+  "Win32_UI_Controls_Dialogs",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",

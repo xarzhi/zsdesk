@@ -6,6 +6,7 @@ pub mod enumerate;
 
 #[cfg(windows)]
 pub mod desktop;
+pub mod file_dialog;
 #[cfg(windows)]
 pub mod gfx;
 #[cfg(windows)]

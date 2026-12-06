@@ -75,7 +75,8 @@ unsafe extern "system" fn proc(hwnd:HWND,message:u32,wp:WPARAM,lp:LPARAM)->LRESU
 pub(super) fn run(profile:PathBuf,action:Action,instance:&control::Instance)->Result<()>{
     let configuration=control::load(&profile)?;
     if action!=Action::Resident{focus_main(&profile,action==Action::Settings)?;}
-    if !configuration.preferences.enabled&&!crate::explorer_forwarder::owns_integration(&profile){return Ok(());}
+    if !configuration.preferences.enabled&&!crate::explorer_forwarder::owns_integration(&profile)
+        &&std::env::var_os("ZSDESK_DIALOG_OFFERS").is_none(){return Ok(());}
     let module=HINSTANCE(unsafe{GetModuleHandleW(None)}?.0);let class=w!("ZSDesk.SearchHotkey");
     unsafe{RegisterClassW(&WNDCLASSW{hInstance:module,lpfnWndProc:Some(proc),lpszClassName:class,..Default::default()});}
     let mut state=Box::new(State{profile,registered:false,hotkey:String::new(),error:None});

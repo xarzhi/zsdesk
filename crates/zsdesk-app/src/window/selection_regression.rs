@@ -186,7 +186,7 @@ fn full_window_keeps_selection_background_after_navigation() -> Result<()> {
     let mut session = ExplorerSession::default();
     session.tabs = vec![ExplorerTab::new(1, ShellLocation::Path(first)), ExplorerTab::new(2, ShellLocation::Path(second))];
     session.next_id = 3;
-    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, true))));
+    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, true, None))));
     let right = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) };
     let bottom = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
     let owner = OwnedWindow(unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -376,7 +376,7 @@ fn search_reset_preserves_paths_and_respects_new_input()->Result<()> {
     unsafe{RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(window_proc),hInstance:instance,lpszClassName:pcwstr(&class),..Default::default()});}
     let mut session=ExplorerSession::default();session.tabs=vec![ExplorerTab::new(1,ShellLocation::Path(files.clone()))];session.next_id=2;
     session.ui.show_tree=false;session.ui.show_preview=false;session.ui.show_details=false;
-    let slot=Box::new(RefCell::new(Some(WindowState::new(session,output.join(format!("profile-search-{}/explorer-session.json",std::process::id())),None,false))));
+    let slot=Box::new(RefCell::new(Some(WindowState::new(session,output.join(format!("profile-search-{}/explorer-session.json",std::process::id())),None, false, None))));
     let right=unsafe{GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)};
     let bottom=unsafe{GetSystemMetrics(SM_YVIRTUALSCREEN)+GetSystemMetrics(SM_CYVIRTUALSCREEN)};
     let owner=OwnedWindow(unsafe{CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,pcwstr(&class),windows::core::w!("Search selection regression"),

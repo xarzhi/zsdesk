@@ -101,7 +101,7 @@ fn create_runner(output: &Path, folder: &Path) -> Result<OwnedRunner> {
     session.ui.show_preview = false;
     session.ui.show_details = false;
     session.ui.search_all_files = false;
-    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, false))));
+    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, false, None))));
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
     let class = windows::core::w!("ZSDesk.Native.EverythingWindowRegression");
     unsafe { RegisterClassW(&WNDCLASSW { hInstance: instance, lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() }); }

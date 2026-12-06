@@ -10,6 +10,7 @@ mod bookmarks;
 mod geometry;
 mod tab_ghost;
 mod tab_transfer;
+pub(crate) mod pick;
 mod window_actions;
 mod input;
 mod keyboard;
@@ -171,16 +172,16 @@ fn release_window_properties(hwnd:HWND){
 }
 
 pub fn run(session: ExplorerSession, config_path: PathBuf, selection: Option<std::ffi::OsString>, modern: bool, secondary_window: bool,
-    focus_search:Option<bool>, at: Option<(i32, i32)>, silent: bool) -> Result<()> {
+    focus_search:Option<bool>, at: Option<(i32, i32)>, silent: bool, pick: Option<pick::Pick>) -> Result<()> {
     unsafe { OleInitialize(None).context("OleInitialize failed")?; }
-    let result = unsafe { run_inner(session, config_path, selection, modern, secondary_window,focus_search,at,silent) };
+    let result = unsafe { run_inner(session, config_path, selection, modern, secondary_window,focus_search,at,silent,pick) };
     crate::runtime::trace("window-loop-return");
     unsafe { OleUninitialize(); }
     result
 }
 
 unsafe fn run_inner(session: ExplorerSession, config_path: PathBuf, selection: Option<std::ffi::OsString>, modern: bool,
-    secondary_window: bool, focus_search:Option<bool>, at: Option<(i32, i32)>, silent: bool) -> Result<()> {
+    secondary_window: bool, focus_search:Option<bool>, at: Option<(i32, i32)>, silent: bool, pick: Option<pick::Pick>) -> Result<()> {
     unsafe { InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES | ICC_STANDARD_CLASSES }) }.ok()?;
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
     let class = wide("ZSDesk.Native.Explorer");
@@ -197,7 +198,7 @@ unsafe fn run_inner(session: ExplorerSession, config_path: PathBuf, selection: O
     unsafe { RegisterClassW(&wc) };
     let placement = session.ui.window;
     // The slot outlives the window and every callback that can reach it.
-    let mut state = WindowState::new(session, config_path, selection, modern);
+    let mut state = WindowState::new(session, config_path, selection, modern, pick);
     state.secondary_window = secondary_window;
     state.silent = silent;
     let slot = Box::new(RefCell::new(Some(state)));
@@ -243,6 +244,15 @@ unsafe fn run_inner(session: ExplorerSession, config_path: PathBuf, selection: O
         let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) };
         let cloak = 0i32;
         unsafe { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak as *const i32 as *const _, 4) };
+        // A picker answers a request made in another program, so it has to be
+        // in front of that program. Windows does not let a background process
+        // take the foreground on its own, and a picker the user never notices
+        // is the same as one that never opened.
+        let picking = slot.try_borrow().ok().and_then(|slot| slot.as_ref().map(|state| state.pick.is_some())).unwrap_or(false);
+        if picking {
+            if let Ok(slot) = slot.try_borrow() { if let Some(state) = slot.as_ref() { state.mark_pick_ready(); } }
+            bring_to_front(hwnd);
+        }
     }
     if let Some(settings)=focus_search{post(hwnd,WM_ACTION,if settings{ACTION_SEARCH_SETTINGS}else{Command::FocusSearch.id()as usize},0);}
     let mut msg = MSG::default();
@@ -289,6 +299,11 @@ unsafe fn run_inner(session: ExplorerSession, config_path: PathBuf, selection: O
             }
         }
         let editing = text_input_window(msg.hwnd) || text_input_window(unsafe { GetFocus() });
+        if plain_key && msg.wParam.0 == VK_ESCAPE.0 as usize && !editing
+            && slot.try_borrow().ok().and_then(|slot| slot.as_ref().map(|state| state.pick.is_some())).unwrap_or(false) {
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            continue;
+        }
         if plain_key && msg.wParam.0 == VK_ESCAPE.0 as usize && !editing && window_actions::fullscreen(hwnd) {
             post(hwnd, WM_ACTION, Command::ToggleFullscreen.id() as usize, 0); continue;
         }
@@ -399,6 +414,27 @@ fn cascade_rect(rect: (i32, i32, i32, i32), dpi: u32) -> (i32, i32, i32, i32) {
     (left, top, w, h)
 }
 
+/// Brings a window to the front even though this process is not the one the
+/// user is working in.
+///
+/// Windows hands the foreground to whichever thread already owns it, so a
+/// window opened on behalf of another program ends up behind that program with
+/// only a taskbar flash to announce it. Attaching to the foreground thread for
+/// the two calls is what an ordinary window would get for free.
+fn bring_to_front(hwnd: HWND) {
+    use windows::Win32::System::Threading::AttachThreadInput;
+    use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, SetForegroundWindow};
+    unsafe {
+        let current = windows::Win32::System::Threading::GetCurrentThreadId();
+        let foreground = GetForegroundWindow();
+        let owner = if foreground.0.is_null() { 0 } else { GetWindowThreadProcessId(foreground, None) };
+        let attached = owner != 0 && owner != current && AttachThreadInput(current, owner, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached { let _ = AttachThreadInput(current, owner, false); }
+    }
+}
+
 /// A window created by dropping a tab outside its source window starts where
 /// the pointer was released, with the pointer over its tab strip.
 fn dropped_rect(rect: (i32, i32, i32, i32), point: (i32, i32), dpi: u32) -> (i32, i32, i32, i32) {
@@ -426,6 +462,11 @@ pub(super) enum CrumbPart { Crumb(usize), Chevron(usize), Overflow }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CrumbSlot { pub part: CrumbPart, pub rect: LayoutRect }
+
+/// The footer a picker window draws above its status bar: the path that will
+/// be handed back, and the two answers a file dialog offers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PickFooter { pub bar: LayoutRect, pub accept: LayoutRect, pub cancel: LayoutRect }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TabDrag { pub index: usize, pub start_axis: i32, pub moved: bool }
@@ -601,10 +642,13 @@ struct WindowState {
     /// teardown messages run from then on, because every other handler would
     /// index a tab list that no longer has an entry.
     closing: bool,
+    /// Opened by a file dialog's offer button: Enter answers with the
+    /// selection, Escape closes without one.
+    pick: Option<pick::Pick>,
 }
 
 impl WindowState {
-    fn new(mut session: ExplorerSession, config_path: PathBuf, launch_selection: Option<std::ffi::OsString>, modern: bool) -> Self {
+    fn new(mut session: ExplorerSession, config_path: PathBuf, launch_selection: Option<std::ffi::OsString>, modern: bool, pick: Option<pick::Pick>) -> Self {
         if !modern{session.ui.context_menu.mode=zsdesk_core::model::explorer::ContextMenuMode::Original;}
         let modern=session.ui.context_menu.mode==zsdesk_core::model::explorer::ContextMenuMode::Windows11;
         Self {
@@ -635,6 +679,7 @@ impl WindowState {
             secondary_window:false,
             preview_rect:None,
             closing:false,
+            pick,
         }
     }
 
@@ -756,6 +801,103 @@ impl WindowState {
         (r.right, r.bottom)
     }
 
+    /// The height of a picker's bottom strip.
+    ///
+    /// The strip is part of the window, not something laid over it: the list
+    /// above it is shortened by exactly this much.
+    pub(super) fn pick_strip_height(&self) -> i32 { self.s(48) }
+
+    /// The footer a picker window shows along its bottom edge: the path that
+    /// will be handed back, and the two answers a file dialog offers.
+    pub(super) fn pick_footer(&self) -> Option<PickFooter> {
+        if self.pick.is_none() { return None; }
+        let (width, height) = self.client_size();
+        let bar_height = self.pick_strip_height();
+        // Flush with the window edge and the full width, the way the status bar
+        // of an Explorer window is.
+        let bar = LayoutRect::new(0, (height - bar_height).max(0), width, bar_height);
+        let button_height = self.s(30);
+        let button_width = self.s(82);
+        let pad = self.s(14);
+        let cancel = LayoutRect::new(bar.x + bar.width - pad - button_width, bar.y + (bar_height - button_height) / 2, button_width, button_height);
+        let accept = LayoutRect::new(cancel.x - self.s(8) - button_width, cancel.y, button_width, button_height);
+        Some(PickFooter { bar, accept, cancel })
+    }
+
+    /// Whether the accept button has an answer to give: a folder picker always
+    /// does (the folder on screen), a file picker needs a selected item.
+    pub(super) fn pick_ready(&self) -> bool {
+        self.pick.as_ref().is_some_and(|pick| pick.folder()) || !self.pick_paths().is_empty()
+    }
+
+    /// What the footer names: the selection, or the folder being browsed.
+    pub(super) fn pick_subject(&self) -> String {
+        let paths = self.pick_paths();
+        if self.pick.as_ref().is_some_and(|pick| pick.folder()) {
+            let folder = paths.first().map(|path| path.display().to_string()).unwrap_or_default();
+            return if folder.is_empty() { "选择文件夹".into() } else { format!("选择文件夹　·　{folder}") };
+        }
+        match paths.len() {
+            // Naming the folder alone reads like a finished answer, and the
+            // accept button then looks broken when it correctly refuses.
+            0 => {
+                let folder = self.session.active_tab().current().as_path().map(|path| path.display().to_string()).unwrap_or_default();
+                if folder.is_empty() { "还没有选中文件".into() } else { format!("还没有选中文件　·　当前文件夹 {folder}") }
+            }
+            1 => paths[0].display().to_string(),
+            count => format!("{}  （已选 {} 项）", paths[0].display(), count),
+        }
+    }
+
+    /// The paths the picker answers with.
+    pub(super) fn pick_paths(&self) -> Vec<PathBuf> {
+        let Some(folder) = self.session.active_tab().current().as_path().map(PathBuf::from) else { return Vec::new(); };
+        let chosen: Vec<usize> = if self.file_view.selection.is_empty() {
+            self.file_view.focus().into_iter().collect()
+        } else {
+            self.file_view.selection.iter().copied().collect()
+        };
+        let mut paths: Vec<PathBuf> = chosen.iter().filter_map(|index| self.file_view.items.get(*index))
+            .filter_map(|entry| entry.path.clone().or_else(|| Some(folder.join(entry.file_name())))).collect();
+        // The drawn list and the Shell view can disagree for a moment after a
+        // tab switch; the Shell is what the dialog's own controls would read.
+        if paths.is_empty() {
+            if let Some(path) = self.browser.as_ref().and_then(|browser| browser.first_selected_path()) {
+                paths.push(path);
+            }
+        }
+        let folder_mode = self.pick.as_ref().is_some_and(|pick| pick.folder());
+        if folder_mode {
+            // A folder dialog answers with a folder: the selected one, or the
+            // folder being browsed when nothing in the list is one. Windows'
+            // own folder dialog answers the same way with nothing selected.
+            paths.retain(|path| path.is_dir());
+            if paths.is_empty() { paths.push(folder); }
+        } else {
+            // A dialog that takes one file must not be handed two: the program
+            // would keep the first and the rest would look ignored.
+            if !self.pick.as_ref().is_some_and(|pick| pick.multi) { paths.truncate(1); }
+        }
+        paths
+    }
+
+    /// Says this window is on screen and ready for an answer.
+    ///
+    /// The program waiting can only see two things: the answer file, or
+    /// silence. Without this marker a picker that never opened is
+    /// indistinguishable from one the user is still browsing in, and the
+    /// caller would hold its own modal loop open for minutes over nothing.
+    pub(super) fn mark_pick_ready(&self) { if let Some(pick) = self.pick.as_ref() { pick.mark_ready(); } }
+
+    /// Hit test for the footer, which sits above the laid-out chrome.
+    pub(super) fn pick_hit(&self, x: i32, y: i32) -> Option<Hit> {
+        let footer = self.pick_footer()?;
+        if footer.accept.contains(x, y) { return Some(Hit::PickAccept); }
+        if footer.cancel.contains(x, y) { return Some(Hit::PickCancel); }
+        if footer.bar.contains(x, y) { return Some(Hit::PickBar); }
+        None
+    }
+
     /// Caption buttons (minimize, maximize, close) in client coordinates.
     pub(super) fn caption_buttons(&self) -> Option<[LayoutRect; 3]> {
         caption_rects(self.hwnd)
@@ -778,6 +920,7 @@ impl WindowState {
 
     fn relayout(&mut self) {
         let (width, height) = self.client_size();
+        let picking = self.pick.is_some();
         let input = ChromeInput {
             search_panel_open:self.search_panel.open,
             tab_placement:self.session.ui.tab_placement,
@@ -788,11 +931,23 @@ impl WindowState {
             // strip to show, so the single-tab chrome is only for one folder.
             single_tab: self.session.ui.open_mode.single_tab() && self.session.tabs.len() <= 1,
             show_tree: self.session.ui.show_tree && self.tree.is_some() && (!self.session.ui.show_preview || width>=self.s(if self.session.ui.open_mode.single_tab()||self.session.ui.tab_placement==zsdesk_core::model::explorer::TabPlacement::Top{900}else{1110})), tree_width: self.s(self.session.ui.tree_width),
-            show_bookmarks: self.session.ui.show_bookmarks, status_bar: true, view_toggles: true, bookmark_widths: &self.bookmark_widths,
+            show_bookmarks: self.session.ui.show_bookmarks, status_bar: !picking, view_toggles: true, bookmark_widths: &self.bookmark_widths,
             recycle_bin: self.current_location().is_recycle_bin(),
         };
         let mut layout=ChromeLayout::new(&input);
         layout.retain_tab_viewport(&self.layout,self.session.tabs.len(),self.session.active_tab);
+        // A picker's footer is the window's own bottom strip: the list and the
+        // tree stop above it, so nothing floats over the content and nothing
+        // sits under it. It is part of the layout, not an overlay.
+        if picking {
+            let strip = self.pick_strip_height();
+            for area in [&mut layout.browser, &mut layout.tree] {
+                if !area.is_empty() {
+                    let bottom = (area.y + area.height).min(height - strip);
+                    area.height = (bottom - area.y).max(0);
+                }
+            }
+        }
         self.layout=layout;
         self.preview_rect=None;
         if self.session.ui.show_preview && self.layout.browser.width>self.s(240){
@@ -1037,9 +1192,38 @@ impl WindowState {
         unsafe { SetTimer(Some(self.hwnd), TIMER_MESSAGE, 6000, None); }
         self.invalidate_rect(self.layout.command_row);
         self.invalidate_rect(self.layout.status);
+        // While picking the status bar is not there: the strip at the bottom
+        // carries the message instead.
+        if let Some(footer) = self.pick_footer() { self.invalidate_rect(footer.bar); }
+    }
+
+    /// Answers the file dialog that opened this window and closes it.
+    fn confirm_pick(&mut self) {        if self.pick.is_none() { return; }
+        if self.session.active_tab().current().as_path().is_none() {
+            self.show_message("请先打开一个文件夹".into());
+            return;
+        }
+        let paths = self.pick_paths();
+        if paths.is_empty() {
+            self.show_message("在列表里选中文件或文件夹，再点「打开」".into());
+            return;
+        }
+        // Taken here so closing the window does not report a cancellation
+        // over the answer that was just written.
+        let Some(pick) = self.pick.take() else { return; };
+        if let Err(error) = pick.save(&paths) {
+            self.pick = Some(pick);
+            self.show_message(format!("无法写回选择结果：{error:#}"));
+            return;
+        }
+        unsafe { let _ = DestroyWindow(self.hwnd); }
     }
 
     fn save(&mut self) {
+        // A picker window is a temporary answer to another program: its
+        // navigation must not overwrite the user's own session. Answering "no"
+        // belongs to closing the window, not to saving a placement.
+        if self.pick.is_some() { return; }
         let result = storage::save_window(&self.config_path, &self.session, self.secondary_window);
         if let Err(e) = result { self.show_message(format!("保存会话失败：{e}")); }
     }
@@ -1059,6 +1243,9 @@ impl WindowState {
 
     unsafe fn destroy(&mut self) {
         context_menu::destroy(self.hwnd);
+        // Closing the picker without choosing releases the program that opened
+        // it; it must happen here and nowhere else.
+        if let Some(pick) = self.pick.take() { pick.cancel(); }
         self.cancel_fast_search();self.fast_search=None;
         if !self.session.tabs.is_empty() { unsafe { self.capture_active(); } }
         unsafe { self.commit_bookmark_rename(); }
@@ -1560,6 +1747,7 @@ impl WindowState {
                     self.relayout();self.position_children();
                     self.invalidate_rect(self.layout.command_row);
                     self.invalidate_rect(self.layout.status);
+                    if let Some(footer) = self.pick_footer() { self.invalidate_rect(footer.bar); }
                 }
                 if wp.0 == TIMER_TREE_STATE {
                     let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TREE_STATE) };

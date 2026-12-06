@@ -6,10 +6,11 @@ members = [
     "crates/zsdesk-app",
     "crates/zsdesk-ui",
     "crates/zsdesk-windows",
+    "crates/zsdesk-dialog",
 ]
 
 [workspace.package]
-version = "0.3.9"
+version = "0.6.4"
 edition = "2021"
 license = "MIT"
 rust-version = "1.89"

@@ -70,7 +70,10 @@ impl WindowState {
                 // reveal verifies the selection through it before it stops
                 // re-sending the request.
                 self.mirror_selection(&names);
-                self.file_view.reveal_focus(self.dpi);
+                // Middle of the pane, not the bottom edge: this list was opened
+                // by another program to show one item, and the item is what the
+                // user's eye has to land on.
+                self.file_view.centre_focus(self.dpi);
                 self.invalidate_rect(self.layout.browser);
                 self.refresh_status();
                 let _=unsafe {KillTimer(Some(self.hwnd),TIMER_REVEAL)};

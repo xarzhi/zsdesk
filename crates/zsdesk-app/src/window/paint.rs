@@ -96,6 +96,7 @@ impl WindowState {
             self.paint_content(cv, &view_icons, tree_first, &tree_icons);
             self.paint_status(cv);
             self.paint_edits(cv, &edits);
+            self.paint_picker_footer(cv);
         });
         if result.is_err() {
             self.icons.values_mut().for_each(|e| e.bitmap = None);
@@ -505,13 +506,13 @@ impl WindowState {
         let left = r.x + self.sf(12.0);
         let (w, _) = cv.gfx().measure(&text, &style, r.w);
         cv.text(&text, RectF::new(left, r.y, w + 2.0, r.h), &style, c(p.text_secondary));
-        if !self.status.is_empty() || self.search_progress.is_some() {
+        if !self.status.is_empty() || self.search_progress.is_some() || self.pick.is_some() {
             let x = left + w + self.sf(24.0);
             // The message runs up to the mode buttons, or to the end of the bar
             // when the drawn list leaves them out.
             let right = if l.status_details.is_empty() { r.right() - self.sf(12.0) } else { l.status_details.x as f32 - self.sf(8.0) };
-            let text=if self.status.is_empty(){self.search_progress.as_deref().unwrap_or("")}else{&self.status};
-            cv.text(text, RectF::new(x, r.y, (right - x).max(0.0), r.h), &style, c(if self.status.is_empty(){p.text_secondary}else{p.danger}));
+            let text=if !self.status.is_empty(){self.status.as_str()}else if self.pick.is_some(){"选择模式：Enter 确定，Esc 取消"}else{self.search_progress.as_deref().unwrap_or("")};
+            cv.text(text, RectF::new(x, r.y, (right - x).max(0.0), r.h), &style, c(if !self.status.is_empty(){p.danger}else if self.pick.is_some(){p.accent}else{p.text_secondary}));
         }
         let (mode, _) = self.view_mode;
         for (rect, hit, g, on) in [(l.status_details, Hit::StatusDetails, glyph::DETAILS_VIEW, mode == 4), (l.status_tiles, Hit::StatusTiles, glyph::TILES_VIEW, mode == 1)] {
@@ -520,6 +521,45 @@ impl WindowState {
             self.button_fill(cv, rect, hit, self.sf(4.0));
             cv.glyph(g, rf(rect), self.sf(12.0), c(p.text));
         }
+    }
+
+    /// The picker's footer: the path that will be handed back, and the two
+    /// answers a file dialog would offer.
+    ///
+    /// It is the window's bottom strip — flush with the edge, the whole width,
+    /// the list ending above it — and it has no surface of its own: the
+    /// window's own is what shows, with one hairline to separate it, exactly as
+    /// Explorer's status bar sits in its window.
+    fn paint_picker_footer(&self, cv: &Canvas) {
+        let Some(footer) = self.pick_footer() else { return };
+        let p = &self.palette;
+        let top = footer.bar.y as f32;
+        cv.line(0.0, top, footer.bar.width as f32, top, c(p.divider), 1.0);
+        let style = self.ui_style();
+        let left = footer.bar.x as f32 + self.sf(16.0);
+        let right = footer.accept.x as f32 - self.sf(12.0);
+        let area = RectF::new(left, footer.bar.y as f32, (right - left).max(0.0), footer.bar.height as f32);
+        // A complaint ("nothing is selected yet") belongs here: the status bar
+        // is hidden while picking, so this strip is the only place it can be
+        // read — and it is exactly where the pointer that caused it is.
+        let complaint = !self.status.is_empty() && self.pick.is_some();
+        let subject = if complaint { self.status.clone() } else { self.pick_subject() };
+        // Nothing chosen yet reads as a hint, not as the answer.
+        let color = if complaint { p.accent } else if self.pick_paths().is_empty() { p.text_secondary } else { p.text };
+        cv.text(&subject, area, &style, c(color));
+
+        let button = self.ui_style().align(Align::Center).weight(600);
+        let radius = self.sf(6.0);
+        // "打开" waits for an answer, the way the system dialog's button does:
+        // a muted surface while there is nothing to open, the accent once there
+        // is. A folder-mode picker always has an answer — the folder on screen.
+        let ready = self.pick_ready();
+        cv.round(rf(footer.accept), radius, c(if ready { p.accent } else { p.hover }));
+        let accept = self.pick.as_ref().map_or("打开", |pick| pick.accept_label());
+        cv.text(accept, rf(footer.accept), &button, c(if ready { p.accent_text } else { p.text_disabled }));
+        // "Cancel" is the quiet one: a surface only while the pointer is on it.
+        if self.hover == Hit::PickCancel { cv.round(rf(footer.cancel), radius, c(p.hover)); }
+        cv.text("取消", rf(footer.cancel), &button, c(p.text));
     }
 
     /// Lays out the breadcrumb inside the address box (overflow collapses leading crumbs).

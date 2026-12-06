@@ -116,7 +116,7 @@ fn run_focus(output:&std::path::Path)->Result<serde_json::Value> {
     else {std::fs::write(&file,b"ZSDesk focus regression fixture")?;}
     let mut session=ExplorerSession::default();
     session.tabs=vec![ExplorerTab::new(1,ShellLocation::Path(fixture))];session.next_id=2;
-    let slot=Box::new(RefCell::new(Some(WindowState::new(session,output.join("focus-profile/explorer-session.json"),None,false))));
+    let slot=Box::new(RefCell::new(Some(WindowState::new(session,output.join("focus-profile/explorer-session.json"),None, false, None))));
     let instance=HINSTANCE(unsafe {GetModuleHandleW(None)?}.0);
     let class=windows::core::w!("ZSDesk.Native.FocusRegression");
     unsafe {RegisterClassW(&WNDCLASSW{lpfnWndProc:Some(window_proc),hInstance:instance,lpszClassName:class,..Default::default()});}

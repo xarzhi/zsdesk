@@ -532,7 +532,7 @@ mod tests {
                 WS_OVERLAPPED, 0, 0, 320, 80, None, None, None, None).expect("parent window");
             let edit = child(parent, "EDIT", "", ID_SEARCH, ES_AUTOHSCROLL as u32, true).expect("search field");
             let mut state = WindowState::new(storage::default_session(),
-                std::env::temp_dir().join("zsdesk-hollow-field.json"), None, false);
+                std::env::temp_dir().join("zsdesk-hollow-field.json"), None, false, None);
             state.hwnd = parent;
             state.search_edit = edit;
             state.material = true;
@@ -575,7 +575,7 @@ mod tests {
                 WS_OVERLAPPED, 0, 0, 320, 80, None, None, None, None).expect("parent window");
             let search = child(parent, "EDIT", "", ID_SEARCH, ES_AUTOHSCROLL as u32, true).expect("search field");
             let mut state = WindowState::new(storage::default_session(),
-                std::env::temp_dir().join("zsdesk-lazy-hollow.json"), None, false);
+                std::env::temp_dir().join("zsdesk-lazy-hollow.json"), None, false, None);
             state.hwnd = parent;
             state.search_edit = search;
             state.material = true;

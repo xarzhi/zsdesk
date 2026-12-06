@@ -89,7 +89,7 @@ fn create_runner(output: &Path) -> Result<OwnedRunner> {
     session.ui.show_preview = false;
     session.ui.show_details = false;
     session.ui.show_tree = true;
-    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, false))));
+    let slot = Box::new(RefCell::new(Some(WindowState::new(session, output.join("profile/explorer-session.json"), None, false, None))));
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
     let class = windows::core::w!("ZSDesk.Native.SearchChromeRegression");
     unsafe { RegisterClassW(&WNDCLASSW { hInstance: instance, lpfnWndProc: Some(window_proc), lpszClassName: class, ..Default::default() }); }

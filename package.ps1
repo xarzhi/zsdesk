@@ -166,10 +166,10 @@ try {
             $rc = [regex]::Replace($rc, '"ProductVersion",(\s*)"[^"]*"', ('"ProductVersion",${1}"' + $Version + '\0"'))
             Write-TextFile $rcPath $rc
         }
-        Write-Host '    编译中（cargo build --release -p zsdesk-app）…'
+        Write-Host '    编译中（cargo build --release -p zsdesk-app -p zsdesk-dialog）…'
         Push-Location $root
         try {
-            & cargo build --release -p zsdesk-app
+            & cargo build --release -p zsdesk-app -p zsdesk-dialog
             if ($LASTEXITCODE -ne 0) { throw "cargo build 失败（退出码 $LASTEXITCODE）" }
         } finally {
             Pop-Location
@@ -204,6 +204,14 @@ if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurs
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'ZSDesk.exe')
+# The module Windows loads for a program that asks it for an Open dialog. It
+# must sit next to the executable: the module starts the picker from its own
+# folder. The name carries the version, because a module still loaded in
+# another program cannot be overwritten — with a fixed name every upgrade
+# would fail to replace it and leave the old one in charge.
+$dialog = Join-Path $root 'target\release\zsdesk_dialog.dll'
+if (-not (Test-Path -LiteralPath $dialog -PathType Leaf)) { throw "找不到编译产物：$dialog" }
+Copy-Item -LiteralPath $dialog -Destination (Join-Path $payload "zsdesk_dialog_$Version.dll")
 Copy-Item -LiteralPath $licensePath -Destination (Join-Path $payload 'LICENSE.txt')
 if (Test-Path -LiteralPath $noticePath -PathType Leaf) {
     Copy-Item -LiteralPath $noticePath -Destination (Join-Path $payload 'THIRD-PARTY-NOTICES.txt')

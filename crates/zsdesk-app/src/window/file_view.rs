@@ -728,6 +728,26 @@ impl FileView {
         self.clamp_scroll(dpi);
     }
 
+    /// Puts the focused row in the middle of the pane.
+    ///
+    /// What another program's "show this file" (and the reveal it leads to)
+    /// needs: an item scrolled just barely into view lands against the bottom
+    /// edge, mixed in with whatever happens to be below it, and the eye has to
+    /// search for the highlight. Step scrolling stays on `reveal_focus` — an
+    /// arrow key that re-centred the list on every press would be unusable.
+    pub(super) fn centre_focus(&mut self, dpi: u32) {
+        let Some(index) = self.focus() else { return };
+        let rect = RectF::new(0.0, 0.0, self.width as f32, self.height as f32);
+        let cells = self.cells(rect, dpi);
+        let row = (index / cells.cols.max(1)) as f32;
+        let top = row * cells.h;
+        let viewport = (self.height as f32 - cells.header).max(cells.h);
+        // Rows near either end settle against it: clamp_scroll keeps the list
+        // from scrolling past its own content.
+        self.scroll = top - (viewport - cells.h) / 2.0;
+        self.clamp_scroll(dpi);
+    }
+
     fn clamp_scroll(&mut self, dpi: u32) {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll(dpi));
     }
@@ -1273,6 +1293,32 @@ mod tests {
         // a wrong row into the selection.
         assert!(!view.select_names(&["missing.txt".into()]));
         assert_eq!(view.selection.len(), 2, "a failed reveal leaves the selection alone");
+    }
+
+    /// "在文件夹中显示" opened from another program must land the item in the
+    /// middle of the pane. Scrolling it just into view put it against the bottom
+    /// edge, where it read as one more row instead of the answer.
+    #[test]
+    fn a_reveal_puts_the_row_in_the_middle_of_the_pane() {
+        let mut view = FileView::default();
+        view.width = 640;
+        view.height = 420;
+        view.layout = Layout::Details;
+        view.items = (0..200).map(|index| entry(&format!("f{index:03}"), false, None, None)).collect();
+        view.loaded = true;
+        assert!(view.select_names(&["f120".into()]));
+        view.centre_focus(96);
+        let rect = RectF::new(0.0, 0.0, 640.0, 420.0);
+        let cells = view.cells(rect, 96);
+        let row_middle = 120.0 * cells.h + cells.h / 2.0;
+        let pane_middle = (420.0 - cells.header) / 2.0;
+        assert!((row_middle - view.scroll - pane_middle).abs() <= 1.0,
+            "row centre {} vs pane centre {}", row_middle - view.scroll, pane_middle);
+        // A row near the end has nothing to scroll into: it settles on the last
+        // row instead of leaving a gap under the content.
+        assert!(view.select_names(&["f199".into()]));
+        view.centre_focus(96);
+        assert!((view.scroll - view.max_scroll(96)).abs() <= 1.0);
     }
 
     /// A list that hides the extension shows `Cargo.toml` as "Cargo". When the

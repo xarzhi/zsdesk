@@ -55,7 +55,8 @@ pub fn run(profile: PathBuf, action: Action) -> Result<()> {
         _ => {}
     }
     let configuration = control::load(&profile)?;
-    if action == Action::Resident && !configuration.preferences.enabled && !crate::explorer_forwarder::owns_integration(&profile) { return Ok(()); }
+    if action == Action::Resident && !configuration.preferences.enabled && !crate::explorer_forwarder::owns_integration(&profile)
+        && std::env::var_os("ZSDESK_DIALOG_OFFERS").is_none() { return Ok(()); }
     let Some(instance) = control::Instance::acquire(&profile)? else {
         if action != Action::Resident { let _ = control::signal(&profile, if action == Action::Settings { "settings" } else { "open" })?; }
         return Ok(());
@@ -64,5 +65,6 @@ pub fn run(profile: PathBuf, action: Action) -> Result<()> {
         crate::win_e_bridge::report_error(&profile, &format!("{error:#}")); None
     });
     let _explorer_forwarder=crate::explorer_forwarder::Bridge::start(&profile)?;
+    let _dialog_offers=crate::file_dialog::Watcher::start(&profile);
     resident::run(profile,action,&instance)
 }

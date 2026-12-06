@@ -281,6 +281,10 @@ pub enum Hit {
     StatusDetails,
     StatusTiles,
     Status,
+    /// Picker footer: the bar itself, and its two buttons.
+    PickBar,
+    PickAccept,
+    PickCancel,
 }
 
 impl ChromeLayout {

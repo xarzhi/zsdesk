@@ -31,6 +31,10 @@ struct Options {
     search_settings:bool,
     /// Login start: build the window without showing it.
     silent: bool,
+    /// Picker window: the file the chosen paths are written to.
+    pick: Option<PathBuf>,
+    /// Picker window: what the program that asked for a dialog asked for.
+    pick_request: Option<PathBuf>,
 }
 
 fn parse(args: impl IntoIterator<Item=OsString>) -> Result<Options> {
@@ -68,6 +72,8 @@ fn parse(args: impl IntoIterator<Item=OsString>) -> Result<Options> {
         if arg == "--classic-menu" { opts.classic = true; continue; }
         if arg == "--profile-dir" { opts.profile = Some(PathBuf::from(iter.next().context("缺少配置目录")?)); continue; }
         if arg == "--select" { opts.select = true; continue; }
+        if arg == "--pick" { opts.pick = Some(PathBuf::from(iter.next().context("缺少选择结果路径")?)); continue; }
+        if arg == "--pick-request" { opts.pick_request = Some(PathBuf::from(iter.next().context("缺少选择请求路径")?)); continue; }
         // Registered by system integration: behaves like a plain path argument.
         if arg == "--shell-open" { continue; }
         let target = if arg == "--this-pc" { OsString::from("shell:MyComputerFolder") }
@@ -86,7 +92,9 @@ fn parse(args: impl IntoIterator<Item=OsString>) -> Result<Options> {
         bail!("静默启动不能与其他打开目标或后台搜索模式混用");
     }
     if opts.integration_refresh && (opts.mode!=Mode::Explorer || opts.target.is_some() || opts.select || opts.classic || opts.uninstall_integration || opts.routing_apply || opts.diagnostics_main.is_some()) {bail!("集成修复不能与其他操作混用");}
-    if matches!(opts.mode, Mode::QuickSearch(_)) && (opts.target.is_some() || opts.select || opts.classic) { bail!("快速搜索启动不能附带文件浏览参数"); }
+    if matches!(opts.mode, Mode::QuickSearch(_)) && (opts.target.is_some() || opts.select || opts.classic || opts.pick.is_some()) { bail!("快速搜索启动不能附带文件浏览参数"); }
+    if opts.pick_request.is_some() && opts.pick.is_none() { bail!("选择请求需要同时给出结果路径"); }
+    if opts.pick.is_some() && (opts.mode != Mode::Explorer || opts.classic || opts.diagnostics_main.is_some() || opts.uninstall_integration || opts.routing_apply) { bail!("选择模式不能与其他启动模式混用"); }
     if opts.uninstall_integration && (opts.mode != Mode::Explorer || opts.target.is_some() || opts.select || opts.classic || opts.diagnostics_main.is_some()) {
         bail!("卸载恢复不能与文件浏览或其他启动模式混用");
     }
@@ -132,6 +140,36 @@ pub fn is_import_cli() -> bool {
 }
 
 pub fn is_background_mode() -> bool { std::env::args_os().any(|arg| arg == "--background") }
+
+/// A process whose only job is replacing other programs' file dialogs.
+///
+/// The replacement must outlive every window: closing the last ZSDesk window
+/// ends its process, and with it the watcher — the next upload in another
+/// program then silently went back to the native dialog. That is why the
+/// watcher gets a process of its own.
+pub fn is_watch_mode() -> bool { std::env::args_os().skip(1).any(|arg| arg == "--watch") }
+
+pub fn watch() -> Result<()> {
+    let mut profile = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--profile-dir" { profile = args.next().map(PathBuf::from); }
+    }
+    let config = std::path::absolute(profile.map(|folder| folder.join("explorer-session.json"))
+        .unwrap_or_else(storage::config_path))?;
+    // Holding this marker tells window processes that a watcher already exists,
+    // so they do not start one more of these.
+    let _marker = unsafe { windows::Win32::System::Threading::CreateMutexW(None, false,
+        windows::core::w!("Local\\ZSDesk.DialogWatcher")) }.ok();
+    // The installer decides what is running by this mutex. A watcher outliving
+    // its window must still be seen there, otherwise files get replaced while
+    // it is still running.
+    let name: Vec<u16> = crate::edition::application_mutex().encode_utf16().chain(Some(0)).collect();
+    let _application = unsafe { windows::Win32::System::Threading::CreateMutexExW(None,
+        windows::core::PCWSTR(name.as_ptr()), 0, 0x0010_0000 /* SYNCHRONIZE */) }.ok();
+    let Some(_watcher) = crate::file_dialog::Watcher::start(&config) else { return Ok(()); };
+    loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+}
 pub fn is_win_e() -> bool {std::env::args_os().skip(1).any(|arg|arg=="--win-e")}
 /// Registered by the Recycle Bin verb: `main` falls back to Explorer.
 pub fn is_recycle_bin() -> bool {std::env::args_os().skip(1).any(|arg|arg=="--recycle-bin")}
@@ -265,14 +303,18 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
     // A login start leaves a window built but hidden. The next launch — the
     // shortcut, Win+E or a folder open — reuses that window instead of adding
     // another one, so nothing stays invisible behind the visible window.
-    if !opts.new_window && !opts.silent
+    let picking = opts.pick.is_some();
+    // Programs ask Windows for their Open dialog; pointing that class at our
+    // module is what makes it ZSDesk's, with no native window in between.
+    if !picking { crate::dialog_reg::maintain(); }
+    if !opts.new_window && !picking && !opts.silent
         && crate::instance::adopt_hidden(&config, requested.as_ref(), selection.as_deref())? {
         // The window that took the folder may be the one the shell is about to
         // name a file in: this process has to stay for that answer.
         if let Some(pending) = shell_select { pending.finish(); }
         return Ok(());
     }
-    let (instance, additional) = if opts.new_window {
+    let (instance, additional) = if opts.new_window || picking {
         (None, true)
     } else if open_mode.single_tab() {
         let (guard, first) = crate::instance::claim(&config)?;
@@ -293,7 +335,19 @@ pub(crate) fn run_arguments(args:Vec<OsString>,in_host:bool)->Result<()> {
     let mut session = loaded.unwrap_or_else(storage::default_session);
     session.normalize();
     if let Some(location) = requested { activate(&mut session, location, fresh); }
-    window::run(session, config, selection, !opts.classic,opts.new_window||additional,opts.focus_search.then_some(opts.search_settings),opts.at,opts.silent)
+    // What the program asked for decides the picker's shape: a folder, one
+    // file, or several. A request that cannot be read leaves the default.
+    let asked = opts.pick_request.as_ref()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<zsdesk_dialog::proto::Request>(&bytes).ok())
+        .unwrap_or_default();
+    let pick = opts.pick.map(|result| window::pick::Pick { result, mode: asked.mode, multi: asked.multi });
+    // Another program's file dialog is replaced while ZSDesk is running, so
+    // the offer lives as long as this window does (one process owns it). A
+    // windowless watcher keeps it alive after the window is closed.
+    if !picking { crate::file_dialog::ensure_watch_process(&config); }
+    let _dialog_offers = if picking { None } else { crate::file_dialog::Watcher::start(&config) };
+    window::run(session, config, selection, !opts.classic,opts.new_window && !picking,opts.focus_search.then_some(opts.search_settings),opts.at,opts.silent,pick)
 }
 
 fn activate(session: &mut ExplorerSession, target: ShellLocation, fresh: bool) {

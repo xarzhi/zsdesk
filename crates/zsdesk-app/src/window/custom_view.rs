@@ -745,6 +745,13 @@ impl WindowState {
     /// Opens a row: folders navigate, files go through their Shell association.
     pub(super) unsafe fn open_view_row(&mut self, index: usize) {
         let Some(entry) = self.file_view.items.get(index).cloned() else { return };
+        // A picker is answering another program's dialog: opening a file here
+        // would launch it behind the dialog instead of choosing it, so a file
+        // is the answer and a folder still navigates.
+        if self.pick.is_some() && !entry.is_dir {
+            self.confirm_pick();
+            return;
+        }
         if entry.is_dir {
             if let Some(path) = entry.path {
                 unsafe { self.navigate_to(ShellLocation::Path(path)) };
@@ -875,7 +882,11 @@ impl WindowState {
     /// Keyboard navigation. Everything else (copy, paste, delete, rename…) still
     /// goes to the Shell view, which acts on the mirrored selection.
     pub(super) fn view_key(&mut self, key: u16, shift: bool, control: bool) -> bool {
-        if !self.custom_view || unsafe { GetFocus() } != self.hwnd { return false; }
+        if !self.custom_view { return false; }
+        // A picker answers with the drawn list even while the Shell view holds
+        // the keyboard focus: opening the file behind the dialog would launch
+        // it instead of choosing it, and the dialog is what the user is in.
+        if self.pick.is_none() && unsafe { GetFocus() } != self.hwnd { return false; }
         let page = self.file_view.page_rows(self.dpi);
         match key {
             k if k == VK_DOWN.0 => self.file_view.step(1, shift),
@@ -886,6 +897,10 @@ impl WindowState {
             k if k == VK_END.0 => self.file_view.step(isize::MAX / 2, shift),
             k if k == VK_A.0 && control => self.file_view.select_all(),
             k if k == VK_RETURN.0 && !control => {
+                // While picking, the selected row is the answer — a folder just
+                // as much as a file. Browsing further is a double click, which
+                // never comes through here.
+                if self.pick.is_some() { self.confirm_pick(); return true; }
                 if let Some(index) = self.file_view.focus() { unsafe { self.open_view_row(index) }; }
                 return true;
             }

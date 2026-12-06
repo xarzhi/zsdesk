@@ -73,6 +73,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; Modules of older versions are removed by ZSDesk itself, not by the installer.
+; Another program holds the dialog module it loaded — that is what makes the
+; feature work — and a delete that fails during setup aborts the whole upgrade
+; with "file in use". ZSDesk retries at every start and skips a locked file.
+
+[UninstallRun]
+; The registry entry that gives programs ZSDesk's Open dialog must go before the
+; module does: an entry pointing at a file that is gone leaves every program
+; without an Open dialog.
+Filename: "{app}\{#MyAppExe}"; Parameters: "--dialog-unregister"; Flags: runhidden; RunOnceId: "DialogUnregister"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; AppUserModelID: "ZSDesk.Native"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"

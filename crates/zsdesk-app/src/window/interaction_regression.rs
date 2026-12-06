@@ -18,7 +18,7 @@ impl Drop for Accelerators{fn drop(&mut self){let _=unsafe{DestroyAcceleratorTab
 struct PaletteWindow{hwnd:HWND,slot:Box<Slot>}
 impl Drop for PaletteWindow{fn drop(&mut self){let _=unsafe{DestroyWindow(self.hwnd)};}}
 fn palette_window(output:&std::path::Path,name:&str)->Result<PaletteWindow>{
-    let slot=Box::new(RefCell::new(Some(WindowState::new(storage::default_session(),output.join(format!("palette-{name}.json")),None,false))));
+    let slot=Box::new(RefCell::new(Some(WindowState::new(storage::default_session(),output.join(format!("palette-{name}.json")),None, false, None))));
     let class=wide("ZSDesk.Native.InteractionRegression");let instance=HINSTANCE(unsafe{GetModuleHandleW(None)?}.0);
     let hwnd=unsafe{CreateWindowExW(WS_EX_NOACTIVATE,pcwstr(&class),windows::core::w!("palette isolation"),WS_POPUP,
         0,0,64,32,None,None,Some(instance),Some((&*slot as*const Slot).cast()))?};
@@ -164,7 +164,7 @@ fn run(output:&std::path::Path)->Result<serde_json::Value>{
     let mut session=storage::default_session();session.tabs=vec![ExplorerTab::new(1,ShellLocation::Path(files))];session.next_id=2;
     session.ui.show_tree=true;session.ui.show_preview=false;
     let config=output.join("profile/explorer-session.json");
-    let slot=Box::new(RefCell::new(Some(WindowState::new(session,config.clone(),None,false))));
+    let slot=Box::new(RefCell::new(Some(WindowState::new(session,config.clone(),None, false, None))));
     let instance=HINSTANCE(unsafe{GetModuleHandleW(None)?}.0);let class=wide("ZSDesk.Native.InteractionRegression");
     unsafe{RegisterClassW(&WNDCLASSW{hInstance:instance,lpfnWndProc:Some(window_proc),lpszClassName:pcwstr(&class),..Default::default()});}
     let owner=OwnedWindow(unsafe{CreateWindowExW(WS_EX_NOACTIVATE,pcwstr(&class),windows::core::w!("Native interaction regression"),

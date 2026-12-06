@@ -18,6 +18,8 @@ mod quick_search;
 mod startup;
 mod win_e_bridge;
 mod explorer_forwarder;
+mod dialog_reg;
+mod file_dialog;
 mod shell_select;
 mod runtime;
 mod context_menu_process;
@@ -56,9 +58,34 @@ fn hide_own_console() {
     let _ = unsafe { ShowWindow(console, SW_HIDE) };
 }
 
+/// `--dialog-unregister` / `--dialog-register`: hands other programs' Open
+/// dialog back to Windows, or to ZSDesk again.
+///
+/// The uninstaller runs the first before it deletes files: an entry left
+/// pointing at a module that is gone breaks every program's Open dialog.
+fn dialog_cli() -> bool {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|argument| argument == "--dialog-register") {
+        let turned_on = dialog_reg::enable();
+        println!("{}", if turned_on { "现在由 ZSDesk 提供打开对话框" } else { "找不到可以注册的模块" });
+        return true;
+    }
+    if !arguments.iter().any(|argument| argument == "--dialog-unregister") { return false; }
+    let gone = dialog_reg::disable();
+    println!("{}", if gone { "Windows 的对话框已恢复" } else { "没有需要恢复的注册" });
+    true
+}
+
 fn main() {
+    if dialog_cli() { return; }
     // Command-line modes answer on stdout, so their console stays visible.
     if !app::is_import_cli() { hide_own_console(); }
+    // A watcher-only process outlives every window and must not hold the
+    // application mutex the installer waits on.
+    if app::is_watch_mode() {
+        if let Err(error) = app::watch() { eprintln!("{error:#}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result)=context_menu_process::run_worker_if_requested(){if let Err(error)=result{eprintln!("{error:#}");std::process::exit(1);}return;}
     if let Some(result)=window::preview_process::run_if_requested(){
         if let Err(error)=result{eprintln!("{error:#}");std::process::exit(1);}return;

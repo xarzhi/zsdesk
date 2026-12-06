@@ -122,6 +122,11 @@ impl WindowState {
             if touches(old) || touches(hit) { self.invalidate_rect(row); }
         }
         if matches!(old, Hit::Splitter) || matches!(hit, Hit::Splitter) { self.invalidate_rect(self.layout.splitter); }
+        // The picker footer sits outside the laid-out chrome; hovering it must
+        // still repaint the button under the pointer.
+        if self.pick.is_some() {
+            if let Some(footer) = self.pick_footer() { self.invalidate_rect(footer.bar); }
+        }
     }
 
     fn row_of(&self, hit: Hit) -> Option<LayoutRect> {
@@ -135,6 +140,7 @@ impl WindowState {
             Hit::Command(_) => self.layout.command_row,
             Hit::Bookmark(_) | Hit::BookmarkOverflow | Hit::BookmarksBar => self.layout.bookmarks_row,
             Hit::StatusDetails | Hit::StatusTiles | Hit::Status => self.layout.status,
+            Hit::PickBar | Hit::PickAccept | Hit::PickCancel => return None,
         })
     }
 
@@ -264,6 +270,8 @@ impl WindowState {
             self.tab_drag = Some(drag);
             return;
         }
+        // The picker's footer floats over the content, so it answers first.
+        if let Some(hit) = self.pick_hit(p.x, p.y) { self.set_hover(hit, None); return; }
         self.tree_hover(p);
         if self.custom_tree() && self.tree_rect().contains(p.x as f32, p.y as f32) {
             self.set_hover(Hit::None, None);
@@ -276,6 +284,13 @@ impl WindowState {
     }
 
     pub(super) fn mouse_down(&mut self, p: POINT) {
+        // The picker footer owns every press inside it, over any content.
+        if let Some(hit) = self.pick_hit(p.x, p.y) {
+            self.end_address_edit();
+            self.pressed = Some(hit);
+            if let Some(footer) = self.pick_footer() { self.invalidate_rect(footer.bar); }
+            return;
+        }
         // Self-drawn fields: the native control paints nothing, so the caret has
         // to be placed here. A click on an unfocused search box still selects
         // everything, the way the panel has always opened.
@@ -368,6 +383,20 @@ impl WindowState {
             return;
         }
         if had_capture { let _ = unsafe { ReleaseCapture() }; }
+        if let Some(hit) = self.pick_hit(p.x, p.y) {
+            // A press that was never recorded still counts: the first click on
+            // an inactive picker activates it, and the answer the user aimed at
+            // must not be dropped because of that.
+            if pressed == Some(hit) || pressed.is_none() {
+                match hit {
+                    Hit::PickAccept => self.confirm_pick(),
+                    Hit::PickCancel => { unsafe { let _ = DestroyWindow(self.hwnd); } }
+                    _ => {}
+                }
+            }
+            if let Some(footer) = self.pick_footer() { self.invalidate_rect(footer.bar); }
+            return;
+        }
         let hit = self.layout.hit(p.x, p.y);
         if let Some(row) = self.row_of(hit) { self.invalidate_rect(row); }
         if pressed != Some(hit) { return; }
